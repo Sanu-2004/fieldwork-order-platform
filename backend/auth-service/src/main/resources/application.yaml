@@ -1,0 +1,9 @@
+spring:
+  application:
+    name: auth-service
+  config:
+    import: classpath:platform-shared.yaml,classpath:platform-db.yaml
+app:
+  admin:
+    email: ${ADMIN_EMAIL:admin@example.test}
+    password: ${ADMIN_PASSWORD}

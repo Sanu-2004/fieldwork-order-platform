@@ -1,0 +1,12 @@
+.env
+.tools/
+target/
+node_modules/
+dist/
+test-results/
+playwright-report/
+backend/performance/results/*
+!backend/performance/results/.gitkeep
+.idea/
+.vscode/
+*.iml

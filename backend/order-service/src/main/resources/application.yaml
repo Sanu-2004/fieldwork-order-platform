@@ -1,0 +1,7 @@
+spring:
+  application:
+    name: order-service
+  config:
+    import: classpath:platform-shared.yaml,classpath:platform-db.yaml,classpath:platform-events.yaml
+app:
+  inventory-url: ${INVENTORY_URL:http://inventory-service:8080}

@@ -1,0 +1,5 @@
+spring:
+  application:
+    name: notification-service
+  config:
+    import: classpath:platform-shared.yaml,classpath:platform-db.yaml,classpath:platform-events.yaml

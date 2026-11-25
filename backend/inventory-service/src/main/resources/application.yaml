@@ -1,0 +1,11 @@
+spring:
+  application:
+    name: inventory-service
+  config:
+    import: classpath:platform-shared.yaml,classpath:platform-db.yaml,classpath:platform-events.yaml
+  data:
+    redis:
+      host: ${REDIS_HOST:redis}
+      port: ${REDIS_PORT:6379}
+      connect-timeout: 1s
+      timeout: 1s

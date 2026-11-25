@@ -1,0 +1,261 @@
+name: distributed-orders
+
+x-app: &app
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "curl", "--fail", "--silent", "http://localhost:9090/actuator/health"]
+    interval: 10s
+    timeout: 4s
+    retries: 12
+    start_period: 45s
+
+x-jwt-env: &jwt-env
+  JWT_SECRET: ${JWT_SECRET:?Run scripts/setup.ps1 or scripts/setup.sh}
+
+x-db-env: &db-env
+  <<: *jwt-env
+  DB_USER: order_app
+  DB_PASSWORD: ${DB_PASSWORD:?Run the setup script}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: order_app
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Run the setup script}
+      POSTGRES_DB: platform
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./backend/infra/postgres/init.sql:/docker-entrypoint-initdb.d/01-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U order_app -d platform"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  kafka:
+    image: apache/kafka:4.3.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${KAFKA_PORT:-19092}:9092"
+    environment:
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:29093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:${KAFKA_PORT:-19092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:29092", "--list"]
+      interval: 10s
+      timeout: 8s
+      retries: 15
+      start_period: 15s
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  gateway-service:
+    <<: *app
+    build:
+      context: ./backend
+      args:
+        SERVICE: gateway-service
+    environment:
+      <<: *jwt-env
+    ports:
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+
+  auth-service:
+    <<: *app
+    build:
+      context: ./backend
+      args:
+        SERVICE: auth-service
+    environment:
+      <<: *db-env
+      DB_URL: jdbc:postgresql://postgres:5432/platform_auth
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.test}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Run the setup script}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  inventory-service:
+    <<: *app
+    build:
+      context: ./backend
+      args:
+        SERVICE: inventory-service
+    environment:
+      <<: *db-env
+      DB_URL: jdbc:postgresql://postgres:5432/platform_inventory
+      APP_DEMO_CATALOG: ${DEMO_DATA_ENABLED:-true}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  order-service:
+    <<: *app
+    build:
+      context: ./backend
+      args:
+        SERVICE: order-service
+    environment:
+      <<: *db-env
+      DB_URL: jdbc:postgresql://postgres:5432/platform_order
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  payment-service:
+    <<: *app
+    build:
+      context: ./backend
+      args:
+        SERVICE: payment-service
+    environment:
+      <<: *db-env
+      DB_URL: jdbc:postgresql://postgres:5432/platform_payment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  notification-service:
+    <<: *app
+    build:
+      context: ./backend
+      args:
+        SERVICE: notification-service
+    environment:
+      <<: *db-env
+      DB_URL: jdbc:postgresql://postgres:5432/platform_notification
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.17.1
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_URI: postgres:5432/platform?sslmode=disable
+      DATA_SOURCE_USER: order_app
+      DATA_SOURCE_PASS: ${DB_PASSWORD:?Run the setup script}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.76.0
+    restart: unless-stopped
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./backend/infra/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Run the setup script}
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
+    volumes:
+      - ./backend/infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./backend/infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      prometheus:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:8080"
+    depends_on:
+      gateway-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  k6:
+    image: grafana/k6:1.0.0
+    profiles: ["perf"]
+    user: "0:0"
+    environment:
+      PERF_BASE_URL: http://gateway-service:8080
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.test}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Run the setup script}
+    volumes:
+      - ./backend/performance/mixed-stress.js:/tests/mixed-stress.js:ro
+      - ./backend/performance/results:/results
+    depends_on:
+      gateway-service:
+        condition: service_healthy
+    command: ["run", "/tests/mixed-stress.js"]
+
+volumes:
+  postgres-data:
+  kafka-data:
+  prometheus-data:
+  grafana-data:

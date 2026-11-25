@@ -1,0 +1,30 @@
+groups:
+  - name: order-platform
+    rules:
+      - alert: ScrapeTargetDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} metrics endpoint is unavailable"
+      - alert: DatabaseOrCacheUnavailable
+        expr: pg_up == 0 or redis_up == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} is unavailable"
+      - alert: WorkflowDeadLettered
+        expr: increase(workflow_events_deadlettered_total[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.application }} sent a workflow event to the dead-letter topic"
+      - alert: OutboxBacklog
+        expr: workflow_outbox_pending > 25
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.application }} has a growing outbox backlog"

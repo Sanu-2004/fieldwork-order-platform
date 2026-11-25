@@ -1,0 +1,7 @@
+spring:
+  application:
+    name: payment-service
+  config:
+    import: classpath:platform-shared.yaml,classpath:platform-db.yaml,classpath:platform-events.yaml
+app:
+  order-url: ${ORDER_URL:http://order-service:8080}

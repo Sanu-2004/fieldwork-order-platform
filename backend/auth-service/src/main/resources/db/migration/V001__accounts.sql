@@ -1,0 +1,8 @@
+CREATE TABLE accounts (
+    id UUID PRIMARY KEY,
+    email VARCHAR(254) NOT NULL UNIQUE,
+    name VARCHAR(100) NOT NULL,
+    password_hash VARCHAR(60) NOT NULL,
+    role VARCHAR(16) NOT NULL CHECK (role IN ('CUSTOMER', 'ADMIN')),
+    created_at TIMESTAMPTZ NOT NULL
+);

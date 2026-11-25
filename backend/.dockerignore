@@ -1,0 +1,15 @@
+.git
+.github
+.env
+.mvn
+.tools
+**/target
+.idea
+.vscode
+infra
+integration-tests
+performance
+postman
+scripts
+mvnw*
+README.md
